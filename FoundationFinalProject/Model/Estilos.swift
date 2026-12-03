@@ -12,7 +12,8 @@ import Notion
 struct NotionEstilos: Identifiable{
     @NotionTitleProperty("Nome do Estilo") var nome: String
     @NotionProperty("Descrição") var descricao: String
-    @NotionProperty("Referencia") var referencia: URL?
+    // Antes era uma URL só. Agora é uma lista, porque a propriedade no Notion tem várias fotos.
+    @NotionProperty("Referencia") var referencia: [URL]
     @NotionRelationProperty("Peça") var pecas: [NotionPecas]
     
 }
