@@ -1,38 +1,61 @@
 import SwiftUI
 import Notion
 
+// Junta a URL da foto com a tag que aparece embaixo dela.
+// Nas referências a tag fica nil, então nenhuma etiqueta é desenhada.
+private struct FotoItem: Identifiable, Hashable {
+    let url: URL
+    let tag: String?
+
+    var id: URL { url }
+}
+
 struct EstiloDetailView: View {
     let estilo: NotionEstilos
 
     // Duas listas separadas: uma de peças e outra de referências.
-    @State private var fotosPecas: [URL]
-    @State private var fotosReferencias: [URL]
+    @State private var fotosPecas: [FotoItem]
+    @State private var fotosReferencias: [FotoItem]
 
     // Esses booleanos dizem se a tela cheia está aberta ou não.
     @State private var mostrarTodasPecas = false
     @State private var mostrarTodasReferencias = false
 
+    // Guarda a foto tocada (URL + tag). Quando deixa de ser nil, o PecaImagemView é empilhado.
+    @State private var fotoSelecionada: FotoItem?
+
     init(estilo: NotionEstilos) {
         self.estilo = estilo
-        _fotosPecas = State(initialValue: estilo.pecas.flatMap(\.imagePecas))
-        _fotosReferencias = State(initialValue: estilo.referencia)
+        _fotosPecas = State(initialValue: Self.fotosDasPecas(estilo.pecas))
+        _fotosReferencias = State(initialValue: Self.fotosDasReferencias(estilo.referencia))
+    }
+
+    // Transforma cada imagem de uma peça em um FotoItem com a tag do tipo.
+    private static func fotosDasPecas(_ pecas: [NotionPecas]) -> [FotoItem] {
+        pecas.flatMap { peca in
+            peca.imagePecas.map { url in
+                FotoItem(url: url, tag: peca.tipo?.nomeAmigavel)
+            }
+        }
+    }
+
+    // Referências não têm tipo, então entram sem tag.
+    private static func fotosDasReferencias(_ urls: [URL]) -> [FotoItem] {
+        urls.map { FotoItem(url: $0, tag: nil) }
     }
 
     var body: some View {
-        // Usamos List porque o gesto de arrastar (swipeActions) funciona nela.
-        // Com .listStyle(.plain) ela continua com cara de tela rolável comum.
         List {
-            // Capa: primeira foto de referência com o nome do estilo em cima.
             EstiloCapaView(nome: estilo.nome, url: estilo.referencia.first)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
 
             SecaoFotos(
                 titulo: "Peças relacionadas",
-                fotos: Array(fotosPecas.prefix(4)), // aqui mostramos só as 4 primeiras
-                mensagemVazia: "Nenhuma peça cadastrada."
+                fotos: Array(fotosPecas.prefix(4)),
+                mensagemVazia: "Nenhuma peça cadastrada.",
+                fotoSelecionada: $fotoSelecionada
             )
-            // Arrastar da direita para a esquerda revela o botão do lado direito.
             .swipeActions(edge: .trailing) {
                 Button {
                     mostrarTodasPecas = true
@@ -49,7 +72,8 @@ struct EstiloDetailView: View {
             SecaoFotos(
                 titulo: "Referências",
                 fotos: Array(fotosReferencias.prefix(4)),
-                mensagemVazia: "Nenhuma referência cadastrada."
+                mensagemVazia: "Nenhuma referência cadastrada.",
+                fotoSelecionada: $fotoSelecionada
             )
             .swipeActions(edge: .trailing) {
                 Button {
@@ -65,19 +89,29 @@ struct EstiloDetailView: View {
             .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .navigationTitle(estilo.nome)
         .navigationBarTitleDisplayMode(.large)
-        // Cada booleano abre a sua tela completa.
         .navigationDestination(isPresented: $mostrarTodasPecas) {
-            TodasFotosView(titulo: "Peças relacionadas", fotos: fotosPecas)
+            TodasFotosView(
+                titulo: "Peças relacionadas",
+                fotos: fotosPecas,
+                fotoSelecionada: $fotoSelecionada
+            )
         }
         .navigationDestination(isPresented: $mostrarTodasReferencias) {
-            TodasFotosView(titulo: "Referências", fotos: fotosReferencias)
+            TodasFotosView(
+                titulo: "Referências",
+                fotos: fotosReferencias,
+                fotoSelecionada: $fotoSelecionada
+            )
+        }
+        .navigationDestination(item: $fotoSelecionada) { foto in
+            PecaImagemView(url: foto.url, tag: foto.tag)
         }
         .task(id: estilo.id) {
-            // Recarrega se os dados do Notion tiverem mudado.
-            fotosPecas = estilo.pecas.flatMap(\.imagePecas)
-            fotosReferencias = estilo.referencia
+            fotosPecas = Self.fotosDasPecas(estilo.pecas)
+            fotosReferencias = Self.fotosDasReferencias(estilo.referencia)
         }
     }
 }
@@ -110,10 +144,7 @@ private struct EstiloCapaView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 220, maxHeight: 220)
-        .clipped()
-        // overlay coloca o texto em cima da imagem sem empurrar nada.
-        
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipped().clipShape(RoundedRectangle(cornerRadius: 16))
         .padding(.horizontal)
         .padding(.top, 8)
     }
@@ -129,8 +160,9 @@ private struct EstiloCapaView: View {
 
 private struct SecaoFotos: View {
     let titulo: String
-    let fotos: [URL]
+    let fotos: [FotoItem]
     let mensagemVazia: String
+    @Binding var fotoSelecionada: FotoItem?
 
     private let colunas = [GridItem(.flexible()), GridItem(.flexible())]
 
@@ -147,8 +179,13 @@ private struct SecaoFotos: View {
                     .padding(.horizontal)
             } else {
                 LazyVGrid(columns: colunas, spacing: 12) {
-                    ForEach(fotos, id: \.self) { url in
-                        FotoCard(url: url)
+                    ForEach(fotos) { foto in
+                        Button {
+                            fotoSelecionada = foto
+                        } label: {
+                            FotoCard(url: foto.url)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal)
@@ -163,7 +200,7 @@ private struct SecaoFotos: View {
 private struct FotoCard: View {
     let url: URL
     var altura: CGFloat = 120
-    
+
     var body: some View {
         AsyncImage(url: url) { phase in
             switch phase {
@@ -191,7 +228,8 @@ private struct FotoCard: View {
 
 private struct TodasFotosView: View {
     let titulo: String
-    let fotos: [URL]
+    let fotos: [FotoItem]
+    @Binding var fotoSelecionada: FotoItem?
 
     private let colunas = [GridItem(.flexible()), GridItem(.flexible())]
 
@@ -206,8 +244,13 @@ private struct TodasFotosView: View {
                 .padding(.top, 40)
             } else {
                 LazyVGrid(columns: colunas, spacing: 12) {
-                    ForEach(fotos, id: \.self) { url in
-                        FotoCard(url: url, altura: 220)
+                    ForEach(fotos) { foto in
+                        Button {
+                            fotoSelecionada = foto
+                        } label: {
+                            FotoCard(url: foto.url, altura: 220)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding()
